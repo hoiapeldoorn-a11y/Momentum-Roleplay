@@ -7,8 +7,6 @@ from aiohttp import web
 TOKEN = os.getenv("TOKEN")
 
 CHANNEL_ID = 1576573838068809838
-MESSAGE_ID = 1577080510839132231
-PLACE_ID = 124237183976108 
 UNIVERSE_ID = 10779644812
 
 
@@ -34,11 +32,13 @@ class MyClient(discord.Client):
 
 client = MyClient(intents=discord.Intents.default())
 
+status_message = None
+
 
 def get_game_data():
     try:
         game = requests.get(
-            f"https://games.roblox.com/v1/games?universeIds={10779644812}",
+            f"https://games.roblox.com/v1/games?universeIds={10779644812 }",
             timeout=10
         ).json()["data"][0]
 
@@ -49,15 +49,30 @@ def get_game_data():
         return None
 
 
+async def get_status_message(channel):
+    """Zoek een eerder bericht van de bot, of maak een nieuw bericht."""
+    async for msg in channel.history(limit=50):
+        if msg.author == client.user:
+            return msg
+
+    return await channel.send(
+        embed=discord.Embed(title="🎮 Momentum Roleplay", description="Laden...")
+    )
+
+
 @tasks.loop(minutes=5)
 async def update_stats():
+    global status_message
+
     channel = client.get_channel(1576573838068809838)
 
     if not channel:
+        print(f"Kanaal {1576573838068809838} niet gevonden. Zit de bot in de server en kan hij het kanaal zien?")
         return
 
     try:
-        message = await channel.fetch_message(1577080510839132231)
+        if status_message is None:
+            status_message = await get_status_message(channel)
 
         data = get_game_data()
 
@@ -87,10 +102,11 @@ async def update_stats():
             embed.add_field(name="⭐ Favorieten", value=f"{data['favoritedCount']:,}", inline=True)
             embed.set_footer(text="Momentum Roleplay • Automatisch bijgewerkt")
 
-        await message.edit(embed=embed)
+        await status_message.edit(embed=embed)
 
     except Exception as e:
-        print(e)
+        print(f"Fout bij bijwerken: {e}")
+        status_message = None
 
 
 @client.event
