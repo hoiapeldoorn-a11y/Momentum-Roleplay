@@ -7,7 +7,7 @@ from aiohttp import web
 TOKEN = os.getenv("TOKEN")
 
 CHANNEL_ID = 1576573838068809838
-MESSAGE_ID = 1577066920752975883
+MESSAGE_ID = 1577080510839132231
 PLACE_ID = 124237183976108 
 UNIVERSE_ID = 10779644812
 
@@ -57,7 +57,7 @@ async def update_stats():
         return
 
     try:
-        message = await channel.fetch_message(1577066920752975883)
+        message = await channel.fetch_message(1577080510839132231)
 
         data = get_game_data()
 
