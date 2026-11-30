@@ -19,7 +19,7 @@ UNIVERSE_ID = 10779644812
 
 # Link naar je logo (https://...png). Upload het logo in Discord, klik er met
 # rechts op en kies "Link kopiëren", of gebruik een raw-link van GitHub.
-LOGO_URL = "LOGO_URL = "https://raw.githubusercontent.com/hoiapeldoorn-a11y/Momentum-Roleplay/main/momentum_baner.png""
+LOGO_URL = "https://raw.githubusercontent.com/hoiapeldoorn-a11y/Momentum-Roleplay/main/momentum_baner.png"
 
 GAME_URL = f"https://www.roblox.com/games/{124237183976108}"
 
