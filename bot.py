@@ -1,3 +1,5 @@
+import asyncio
+import time
 import discord
 from discord.ext import tasks
 import requests
@@ -17,11 +19,15 @@ CHANNEL_ID = 1576573838068809838
 PLACE_ID = 124237183976108
 UNIVERSE_ID = 10779644812
 
-# Link naar je logo (https://...png). Upload het logo in Discord, klik er met
-# rechts op en kies "Link kopiëren", of gebruik een raw-link van GitHub.
 LOGO_URL = "https://raw.githubusercontent.com/hoiapeldoorn-a11y/Momentum-Roleplay/main/momentum_baner.png"
 
 GAME_URL = f"https://www.roblox.com/games/{124237183976108}"
+
+# Breedte van de vakjes. Hoger = langere embed (ongeveer 16 tot 24 werkt goed).
+BOX_WIDTH = 20
+
+# Hoeveel seconden iedereen moet wachten tussen twee keer verversen
+REFRESH_COOLDOWN = 30
 
 
 # --- Web server so Render detects an open port ---
@@ -39,8 +45,55 @@ async def start_web_server():
     await site.start()
 
 
+class StatusView(discord.ui.View):
+    """De knoppen onder het bericht: Verversen en Speel."""
+
+    def __init__(self):
+        super().__init__(timeout=None)  # timeout=None zodat de knop blijft werken
+        self.add_item(discord.ui.Button(
+            style=discord.ButtonStyle.link,
+            label="Speel Momentum Roleplay",
+            url=GAME_URL,
+            emoji="🎮"
+        ))
+
+    @discord.ui.button(
+        label="Verversen",
+        emoji="🔄",
+        style=discord.ButtonStyle.secondary,
+        custom_id="status_refresh"
+    )
+    async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
+        global last_refresh, status_message
+
+        try:
+            now = time.monotonic()
+            wait = REFRESH_COOLDOWN - (now - last_refresh)
+            if wait > 0:
+                await interaction.response.send_message(
+                    f"⏳ Wacht nog {int(wait) + 1} seconden voordat je opnieuw ververst.",
+                    ephemeral=True
+                )
+                return
+            last_refresh = now
+
+            await interaction.response.defer()
+
+            # Na een herstart: Record en Dagpiek teruglezen uit het bericht
+            if status_message is None:
+                status_message = interaction.message
+                restore_from_message(interaction.message)
+
+            embed = await collect_embed()
+            await interaction.edit_original_response(embed=embed, view=StatusView())
+
+        except Exception as e:
+            print(f"Fout bij verversen: {e}")
+
+
 class MyClient(discord.Client):
     async def setup_hook(self):
+        self.add_view(StatusView())  # zorgt dat de knop ook na een herstart werkt
         await start_web_server()
 
 
@@ -50,6 +103,7 @@ status_message = None
 record = 0
 daily_peak = 0
 peak_date = None
+last_refresh = 0.0
 
 
 def today_local():
@@ -61,7 +115,8 @@ def nl(n):
 
 
 def box(value):
-    return f"```{value}```"
+    # Spaties in het codevak maken elke kolom breder, zodat de embed de volle breedte vult
+    return f"```{str(value).center(BOX_WIDTH)}```"
 
 
 def parse_int(text):
@@ -99,29 +154,25 @@ def get_server_count():
         return None
 
 
-def make_view():
-    view = discord.ui.View()
-    view.add_item(discord.ui.Button(
-        style=discord.ButtonStyle.link,
-        label="Speel Momentum Roleplay",
-        url=GAME_URL,
-        emoji="🎮"
-    ))
-    return view
-
-
 def build_embed(data, servers):
     online = data is not None
+    game_online = online and data["playing"] > 0
 
     embed = discord.Embed(
-        title="Momentum Roleplay Status",
-        color=discord.Color.from_rgb(0, 132, 255) if online else discord.Color.red()
+        description="# Momentum Roleplay Status",
+        color=discord.Color.from_rgb(0, 132, 255) if game_online else discord.Color.red()
     )
 
     playing = nl(data["playing"]) if online else "-"
     visits = nl(data["visits"]) if online else "-"
     servers_text = nl(servers) if servers is not None else "-"
-    status = "🟢 Online" if online else "🔴 Offline"
+
+    if not online:
+        status = "⚠️ Onbekend"
+    elif game_online:
+        status = "🟢 Online"
+    else:
+        status = "🔴 Offline"
 
     embed.add_field(name="Spelers", value=box(playing), inline=True)
     embed.add_field(name="Servers", value=box(servers_text), inline=True)
@@ -139,6 +190,29 @@ def build_embed(data, servers):
     # Discord toont dit als "Laatste update • vandaag om HH:MM"
     embed.timestamp = discord.utils.utcnow()
     return embed
+
+
+async def collect_embed():
+    """Haal de nieuwste cijfers op, werk Dagpiek en Record bij en geef de embed terug."""
+    global record, daily_peak, peak_date
+
+    # to_thread: de bot blijft reageren terwijl Roblox antwoordt
+    data = await asyncio.to_thread(get_game_data)
+    servers = None
+    if data is not None:
+        servers = await asyncio.to_thread(get_server_count)
+
+    today = today_local()
+    if peak_date != today:
+        daily_peak = 0
+        peak_date = today
+
+    if data is not None:
+        playing = data["playing"]
+        daily_peak = max(daily_peak, playing)
+        record = max(record, playing)
+
+    return build_embed(data, servers)
 
 
 def restore_from_message(msg):
@@ -165,13 +239,13 @@ async def get_status_message(channel):
             return msg
 
     return await channel.send(
-        embed=discord.Embed(title="Momentum Roleplay Status", description="Laden...")
+        embed=discord.Embed(description="# Momentum Roleplay Status\nLaden...")
     )
 
 
 @tasks.loop(minutes=5)
 async def update_stats():
-    global status_message, record, daily_peak, peak_date
+    global status_message
 
     channel = client.get_channel(1576573838068809838)
 
@@ -183,20 +257,8 @@ async def update_stats():
         if status_message is None:
             status_message = await get_status_message(channel)
 
-        data = get_game_data()
-        servers = get_server_count() if data is not None else None
-
-        today = today_local()
-        if peak_date != today:
-            daily_peak = 0
-            peak_date = today
-
-        if data is not None:
-            playing = data["playing"]
-            daily_peak = max(daily_peak, playing)
-            record = max(record, playing)
-
-        await status_message.edit(embed=build_embed(data, servers), view=make_view())
+        embed = await collect_embed()
+        await status_message.edit(embed=embed, view=StatusView())
 
     except Exception as e:
         print(f"Fout bij bijwerken: {e}")
