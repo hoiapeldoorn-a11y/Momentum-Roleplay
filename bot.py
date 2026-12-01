@@ -5,6 +5,7 @@ from discord.ext import tasks
 import requests
 import os
 from datetime import datetime, timezone
+import aiohttp
 from aiohttp import web
 
 try:
@@ -21,13 +22,16 @@ UNIVERSE_ID = 10779644812
 
 LOGO_URL = "https://raw.githubusercontent.com/hoiapeldoorn-a11y/Momentum-Roleplay/main/momentum_baner.png"
 
-GAME_URL = f"https://www.roblox.com/games/{124237183976108}"
+GAME_URL = f"https://www.roblox.com/games/{PLACE_ID}"
 
 # Breedte van de vakjes. Hoger = langere embed (ongeveer 16 tot 24 werkt goed).
 BOX_WIDTH = 20
 
 # Hoeveel seconden iedereen moet wachten tussen twee keer verversen
 REFRESH_COOLDOWN = 30
+
+# Render vult dit zelf in met de openbare URL van je service (https://....onrender.com)
+KEEP_ALIVE_URL = os.environ.get("RENDER_EXTERNAL_URL")
 
 
 # --- Web server so Render detects an open port ---
@@ -127,7 +131,7 @@ def parse_int(text):
 def get_game_data():
     try:
         return requests.get(
-            f"https://games.roblox.com/v1/games?universeIds={10779644812}",
+            f"https://games.roblox.com/v1/games?universeIds={UNIVERSE_ID}",
             timeout=10
         ).json()["data"][0]
     except Exception as e:
@@ -140,7 +144,7 @@ def get_server_count():
         total = 0
         cursor = None
         for _ in range(10):
-            url = f"https://games.roblox.com/v1/games/{124237183976108}/servers/Public?limit=100"
+            url = f"https://games.roblox.com/v1/games/{PLACE_ID}/servers/Public?limit=100"
             if cursor:
                 url += f"&cursor={cursor}"
             r = requests.get(url, timeout=10).json()
@@ -247,10 +251,10 @@ async def get_status_message(channel):
 async def update_stats():
     global status_message
 
-    channel = client.get_channel(1576573838068809838)
+    channel = client.get_channel(CHANNEL_ID)
 
     if not channel:
-        print(f"Kanaal {1576573838068809838} niet gevonden. Zit de bot in de server en kan hij het kanaal zien?")
+        print(f"Kanaal {CHANNEL_ID} niet gevonden. Zit de bot in de server en kan hij het kanaal zien?")
         return
 
     try:
@@ -265,11 +269,27 @@ async def update_stats():
         status_message = None
 
 
+@tasks.loop(minutes=10)
+async def keep_alive():
+    """Bezoek de eigen URL zodat Render de service niet in slaap laat vallen (15 min grens)."""
+    if not KEEP_ALIVE_URL:
+        return
+    try:
+        timeout = aiohttp.ClientTimeout(total=15)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(KEEP_ALIVE_URL) as resp:
+                print(f"Keep-alive ping: {resp.status}")
+    except Exception as e:
+        print(f"Keep-alive fout: {e}")
+
+
 @client.event
 async def on_ready():
     print(f"Ingelogd als {client.user}")
     if not update_stats.is_running():
         update_stats.start()
+    if not keep_alive.is_running():
+        keep_alive.start()
 
 
 client.run(TOKEN)
